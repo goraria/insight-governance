@@ -1,5 +1,5 @@
-import { readRequestBody } from "@/modules/principle/request";
-import type { Event } from "@/utils/interface";
+import { readRequestBody } from "@/utils/request";
+import type { Event } from "@/modules/utils/interface";
 import { readerEventSchema } from "@/schemas/reader";
 import { recordReaderEvent as recordReaderEventServices } from "@/services/reader";
 export async function actRecordReaderEvent(e: Event) {

@@ -5,12 +5,16 @@ import {
   exportJWK,
   SignJWT,
 } from "@gorth-com/principle/cores/jose";
-vi.mock("@/modules/structure/sso-directory", () => ({
-  requireServiceMachineBinding: async (_service: string, _audience: string, id: string) => {
-    if (!["existing-confidential-client", "rotated-existing-client"].includes(id))
-      throw new HTTPError({ status: 403 });
+vi.mock("@/lib/auth/platform-application", () => ({
+  getPlatformClient: async (id: string) => {
+    if (["existing-confidential-client", "rotated-existing-client"].includes(id)) {
+      return { application: null, userEnabled: false, machineEnabled: true };
+    }
+    if (id === "social-app-worker") {
+      return { application: "social", userEnabled: true, machineEnabled: true };
+    }
   },
-  getServiceOrigin: async () => "https://machine-service.example.test",
+  getPlatformServiceOrigin: async () => "https://machine-service.example.test",
 }));
 vi.mock("@/utils/environment", () => ({
   authUrl: "https://machine-auth.example.test",
@@ -44,7 +48,7 @@ async function token(override: Record<string, unknown> = {}, typ = "at+jwt") {
     iss: "https://machine-auth.example.test/auth",
     aud: "https://machine-service.example.test",
     sub: "existing-confidential-client",
-    client_id: "existing-confidential-client",
+    azp: "existing-confidential-client",
     scope: "task:insight:publish",
     iat: now,
     exp: now + 120,
@@ -69,7 +73,7 @@ function request(
 it("accepts an existing confidential client with the exact machine scope", async () => {
   expect(
     await verifyMachineRequest(request(await token()), "task:insight:publish"),
-  ).toMatchObject({ client_id: "existing-confidential-client" });
+  ).toMatchObject({ azp: "existing-confidential-client" });
 });
 
 it("serves the resource metadata advertised by a native Bearer challenge", async () => {
@@ -108,9 +112,8 @@ it("advertises Bearer for a request using an unsupported authentication scheme",
 });
 
 it.each([
-  ["sso_directory_unavailable", "sso_directory_unavailable"],
-  ["sso_service_not_registered", "sso_service_not_registered"],
-  ["sso_service_bindings_unavailable", "sso_service_bindings_unavailable"],
+  ["machine_oauth_not_configured", "machine_oauth_not_configured"],
+  ["sso_directory_unavailable", "auth_unavailable"],
   ["private upstream detail", "auth_unavailable"],
 ])("reports only safe machine authorization diagnostics for %s", async (message, expected) => {
   const response = await serviceAuthFailure(new HTTPError({ status: 503, message }), request());
@@ -122,16 +125,19 @@ it("does not require copying the existing client ID into receiver env", async ()
     await verifyMachineRequest(
       request(
         await token({
-          client_id: "rotated-existing-client",
+          azp: "rotated-existing-client",
           sub: "rotated-existing-client",
         }),
       ),
       "task:insight:publish",
     ),
-  ).toMatchObject({ client_id: "rotated-existing-client" });
+  ).toMatchObject({ azp: "rotated-existing-client" });
 });
 it.each([
   { sub: "normal-user", sid: "user-session" },
+  { azp: undefined, client_id: "existing-confidential-client" },
+  { azp: "social-app-worker", sub: "social-app-worker" },
+  { status: "suspended" },
   { scope: "task:read" },
   { exp: 1 },
   { aud: "https://foreign.example.test" },

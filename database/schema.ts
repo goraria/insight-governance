@@ -808,3 +808,4 @@ export type RiskSignal = typeof riskSignal.$inferSelect;
 export type RiskAssessment = typeof riskAssessment.$inferSelect;
 export type RiskDecision = typeof riskDecision.$inferSelect;
 export type RiskHistory = typeof riskHistory.$inferSelect;
+export { platformApplication } from "@/database/platform-application";

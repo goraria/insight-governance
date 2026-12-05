@@ -1,7 +1,8 @@
 import { HTTPError } from "nitro/h3";
-import type { Event } from "@/utils/interface";
+import type { Event } from "@/modules/utils/interface";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ZodError } from "@gorth-com/structure/cores/zod";
+import { drizzle } from "drizzle-orm/node-postgres";
 const state = vi.hoisted(() => ({
   role: "user",
   insert: vi.fn(),
@@ -28,7 +29,15 @@ vi.mock("@/middlewares/identity", () => ({
 }));
 vi.mock("@/database", () => ({
   database: {
-    select: () => ({
+    select: (fields?: { day?: import("drizzle-orm").SQL }) => {
+      if (fields?.day) {
+        const database = drizzle.mock();
+        vi.spyOn(database._.session, "prepareQuery").mockImplementation((query) => ({
+          execute: async () => (await state.queries(query.sql, query.params)).rows,
+        }) as ReturnType<typeof database._.session.prepareQuery>);
+        return database.select(fields as { day: import("drizzle-orm").SQL });
+      }
+      return {
       from: () => ({
         where: () => ({
           limit: async () => [
@@ -41,7 +50,8 @@ vi.mock("@/database", () => ({
           ],
         }),
       }),
-    }),
+      };
+    },
     insert: () => ({ values: state.insert }),
   },
   pool: { query: state.queries },

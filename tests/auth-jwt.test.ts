@@ -6,13 +6,19 @@ import {
   generateKeyPair,
   SignJWT,
 } from "@gorth-com/principle/cores/jose";
-vi.mock("@/modules/structure/sso-directory", () => ({
-  getServiceClientApplication: async (_service: string, _audience: string, clientId: string) =>
-    localClients.find(([id]) => id === clientId)?.[1] ??
-    (["gorth-video-streaming-platform", "video-production-v2"].includes(clientId)
-      ? "video"
-      : undefined),
-  getServiceOrigin: async () => "https://resource.example",
+vi.mock("@/lib/auth/platform-application", () => ({
+  getPlatformClient: async (clientId: string) => {
+    const application = localClients.find(([id]) => id === clientId)?.[1] ??
+      (["gorth-video-streaming-platform", "video-production-v2", "video-machine-only"].includes(clientId)
+        ? "video"
+        : undefined);
+    if (application) return {
+      application: clientId === "video-machine-only" ? null : application,
+      userEnabled: clientId !== "video-machine-only",
+      machineEnabled: clientId === "video-machine-only",
+    };
+  },
+  getPlatformServiceOrigin: async () => "https://resource.example",
 }));
 vi.mock("@/utils/environment", () => ({
   nodeEnv: "test",
@@ -57,7 +63,7 @@ async function token(
   return await new SignJWT({
     sub: "sso-sub",
     sid: "sso-session",
-    client_id: "gorth-video-streaming-platform",
+    azp: "gorth-video-streaming-platform",
     scope: "openid video:read video:write",
     ...overrides,
   })
@@ -111,7 +117,7 @@ it.each(localClients)(
   "accepts registered local client %s with its own native verified scope",
   async (clientId, application) => {
     const value = await token({
-      client_id: clientId,
+      azp: clientId,
       scope: application + ":write",
     });
     expect(await verifyServiceRequest(request(value), "write")).toMatchObject({
@@ -126,7 +132,7 @@ it.each(localClients)(
   async (clientId, application) => {
     await denied(
       await token({
-        client_id: clientId,
+        azp: clientId,
         scope: (application === "video" ? "chat" : "video") + ":write",
       }),
       403,
@@ -135,7 +141,7 @@ it.each(localClients)(
 );
 it("does not trust an arbitrary client that only resembles a local client ID", async () => {
   await denied(
-    await token({ client_id: "gorth-video-streaming-platform-local-attacker" }),
+    await token({ azp: "gorth-video-streaming-platform-local-attacker" }),
     403,
   );
 });
@@ -152,12 +158,14 @@ it("rejects a longer-lived token and tokens without a verified subject", async (
   await denied(await token({ sub: "" }));
   await denied(await token({ sub: 123 }));
   await denied(await token({ sid: 123 }));
+  await denied(await token({ azp: undefined, client_id: "gorth-video-streaming-platform" }));
 });
 it("SDK enforces scopes; signed client mapping cannot borrow another application's scope", async () => {
   await denied(await token({ scope: "openid video:read" }), 403);
   await denied(await token({ scope: "openid chat:write" }), 403);
-  await denied(await token({ client_id: "unknown-client" }), 403);
-  await denied(await token({ client_id: "toString" }), 403);
+  await denied(await token({ azp: "unknown-client", client_id: "gorth-video-streaming-platform" }), 403);
+  await denied(await token({ azp: "video-machine-only" }), 403);
+  await denied(await token({ azp: "toString" }), 403);
   await denied(await token({ status: "suspended" }), 403);
 });
 it("rejects signature tampering and bearer use of DPoP-bound credentials", async () => {
@@ -166,7 +174,7 @@ it("rejects signature tampering and bearer use of DPoP-bound credentials", async
   const value = await new SignJWT({
     sub: "sso-sub",
     scope: "video:write",
-    client_id: "gorth-video-streaming-platform",
+    azp: "gorth-video-streaming-platform",
   })
     .setProtectedHeader({ alg: "ES256", kid: "native-service", typ: "at+jwt" })
     .setIssuer("https://sso.example/auth")
@@ -230,7 +238,7 @@ it("uses SDK kid rotation handling without forced reloads on warm tokens", async
   const rotated = await new SignJWT({
     sub: "sso-sub",
     sid: "sso-session",
-    client_id: "gorth-video-streaming-platform",
+    azp: "gorth-video-streaming-platform",
     scope: "video:write",
   })
     .setProtectedHeader({
@@ -264,14 +272,14 @@ it("returns the complete handler response after successful bearer authentication
 });
 
 it("accepts a configured client only with that namespace's verified scope", async () => {
-  const value = await token({ client_id: "video-production-v2" });
+  const value = await token({ azp: "video-production-v2" });
   expect(await verifyServiceRequest(request(value), "write")).toMatchObject({
     clientId: "video-production-v2",
     application: "video",
   });
   await denied(
-    await token({ client_id: "video-production-v2", scope: "chat:write" }),
+    await token({ azp: "video-production-v2", scope: "chat:write" }),
     403,
   );
-  await denied(await token({ client_id: "video-production-v2-foreign" }), 403);
+  await denied(await token({ azp: "video-production-v2-foreign" }), 403);
 });

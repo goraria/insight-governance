@@ -1,5 +1,5 @@
 import { HTTPError } from "nitro/h3"
-import { and, count, desc, eq, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, sql } from "drizzle-orm"
 import { database } from "@/database"
 import { auditEvent, contentReview, moderationHistory, moderationReport } from "@/database/schema"
 import { type Application } from "@/utils/constant"
@@ -18,10 +18,11 @@ export async function rawCreateReport(
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${actor.id},0))`,
       );
-      const recent = await tx.execute(
-        sql`SELECT count(*)::int n FROM ${moderationReport} WHERE ${moderationReport.reporterUserId}=${actor.id}::uuid AND ${moderationReport.createdAt}>clock_timestamp()-interval '10 minutes'`,
-      );
-      if (Number(recent.rows[0]?.n) >= 10)
+      const [recent] = await tx.select({ total: count() }).from(moderationReport).where(and(
+        eq(moderationReport.reporterUserId, actor.id),
+        gt(moderationReport.createdAt, sql`clock_timestamp()-interval '10 minutes'`),
+      ));
+      if ((recent?.total ?? 0) >= 10)
         throw new HTTPError({ status: 429, message: "report_rate_limited" });
       const [created] = await tx
         .insert(moderationReport)

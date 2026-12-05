@@ -1,6 +1,7 @@
 import { HTTPError, onError } from "nitro/h3";
 import { ZodError } from "@gorth-com/structure/cores/zod";
-import { createServiceErrorHandler, serviceErrorJson } from "@/modules/principle/service-errors";
+import { createServiceErrorHandler } from "@/utils/service-errors";
+import { serviceErrorJson } from "@gorth-com/principle/modules/http/service-errors";
 
 export const handleServiceError = createServiceErrorHandler("[insight-error]", (error) => {
   if (error instanceof HTTPError)

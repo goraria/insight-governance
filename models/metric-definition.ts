@@ -1,8 +1,8 @@
 import { HTTPError } from "nitro/h3";
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
-import { database, pool } from "@/database";
-import { metricDefinition, metricAggregate } from "@/database/schema";
+import { and, count, eq, gte, lt, or, sql } from "drizzle-orm";
+import { database } from "@/database";
+import { analyticsEvent, metricDefinition, metricAggregate } from "@/database/schema";
 import {
   metricSchema,
   type MetricInput,
@@ -57,18 +57,22 @@ export async function rawCalculateMetricManagement(
     ...metric,
     configuration: metric.configuration,
   }).configuration;
-  // Identifiers/expressions are a closed internal set. Caller data is parameterized.
-  const number =
-    "CASE WHEN jsonb_typeof(properties->$5::text)='number' THEN (properties->>$5::text)::numeric END";
-  const aggregates: Record<string, string> = {
-    count: "count(*)",
-    unique: "count(DISTINCT coalesce(user_id::text,anonymous_id))",
-    sum: `sum(${number})`,
-    average: `avg(${number})`,
-    minimum: `min(${number})`,
-    maximum: `max(${number})`,
-    ratio:
-      "(count(*) FILTER (WHERE name=$4))::numeric / nullif(count(*) FILTER (WHERE name=$6),0)",
+  const event = analyticsEvent;
+  const field = configuration.field ?? null;
+  const denominator = configuration.denominatorEventName ?? null;
+  const primaryCondition = eq(event.name, metric.eventName);
+  const denominatorCondition = eq(event.name, sql`${denominator}::text`);
+  const number = sql`case when jsonb_typeof(${event.properties}->${field}::text) = 'number'
+    then (${event.properties}->>${field}::text)::numeric end`;
+  const aggregates = {
+    count: count(),
+    unique: sql`count(distinct coalesce(${event.userId}::text, ${event.anonymousId}))`,
+    sum: sql`sum(${number})`,
+    average: sql`avg(${number})`,
+    minimum: sql`min(${number})`,
+    maximum: sql`max(${number})`,
+    ratio: sql`(count(*) filter (where ${primaryCondition}))::numeric /
+      nullif(count(*) filter (where ${denominatorCondition}),0)`,
   };
   const aggregate = aggregates[metric.aggregation];
   if (!aggregate)
@@ -76,22 +80,13 @@ export async function rawCalculateMetricManagement(
       status: 422,
       message: "unsupported_metric_aggregation",
     });
-  const { rows } = await pool.query(
-    `SELECT coalesce(${aggregate},0)::text AS value,count(*)::int AS samples FROM analytics_event
-    WHERE application=$1 AND occurred_at >= $2 AND occurred_at < $3 AND (name=$4 OR ($7::boolean AND name=$6))
-    AND ($5::text IS NULL OR true)`,
-    [
-      application,
-      range.from,
-      range.to,
-      metric.eventName,
-      configuration.field ?? null,
-      configuration.denominatorEventName ?? null,
-      metric.aggregation === "ratio",
-    ],
-  );
+  const [result] = await database.select({ value: sql<string>`coalesce(${aggregate},0)::text`, samples: count() })
+    .from(event).where(and(
+      eq(event.application, application), gte(event.occurredAt, range.from), lt(event.occurredAt, range.to),
+      metric.aggregation === "ratio" ? or(primaryCondition, denominatorCondition) : primaryCondition,
+    ));
+  if (!result) throw new Error("metric_aggregate_missing");
   const dimensionHash = createHash("sha256").update("{}").digest("hex");
-  const result = rows[0];
   const [saved] = await database
     .insert(metricAggregate)
     .values({

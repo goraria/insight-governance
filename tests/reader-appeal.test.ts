@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-vi.mock("@/modules/structure/sso-directory", () => ({
+vi.mock("@/lib/auth/sso-directory", () => ({
   getApplicationOrigin: async () => "https://reader.example.test",
 }));
 vi.mock("@/utils/environment", () => ({

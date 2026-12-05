@@ -1,21 +1,19 @@
-import { createServiceVerification } from "@/modules/structure/service-verification";
-import { applicationNamespaces } from "@/utils/constant";
+import { HTTPError } from "nitro/h3";
+import { isResourceServerOrigin } from "@gorth-com/principle/modules/http/resource-origin";
+import { resourceServerSdk } from "@/lib/auth/resource-server";
+import { createPlatformServiceVerification } from "@/modules/structure/platform-service-verification";
 import { authUrl, nodeEnv } from "@/utils/environment";
 
 export const {
   verifyServiceRequest,
+  serviceTokenConfiguration,
   serviceAuthFailure,
   serviceResourceMetadata,
-} = createServiceVerification({
-  service: "insight",
+} = createPlatformServiceVerification({
+  sdk: resourceServerSdk,
+  HTTPError,
+  isResourceServerOrigin,
   authUrl,
   nodeEnv,
-  applications: applicationNamespaces,
-  scopeFor: (application, access) => `${application}:${access}`,
-  publicUnavailableErrors: [
-    "machine_oauth_not_configured",
-    "sso_directory_unavailable",
-    "sso_service_not_registered",
-    "sso_service_bindings_unavailable",
-  ],
+  publicUnavailableErrors: ["machine_oauth_not_configured"],
 });

@@ -1,6 +1,6 @@
 import { HTTPError } from "nitro/h3"
-import { and, count, desc, eq } from "drizzle-orm"
-import { database, pool } from "@/database"
+import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm"
+import { database } from "@/database"
 import { analyticsEvent } from "@/database/schema"
 import { type Application } from "@/utils/constant"
 import { type EventInput, type PageInput, type RangeInput } from "@/schemas/insight"
@@ -72,12 +72,14 @@ export async function rawAnalyticsSummaryManagement(
   input: RangeInput,
   application: Application,
 ) {
-  const { rows } = await pool.query(
-    `SELECT name, date_trunc('day',occurred_at AT TIME ZONE 'UTC') AS day,
-    count(*)::int AS events, count(DISTINCT coalesce(user_id::text, anonymous_id))::int AS users
-    FROM analytics_event WHERE application=$1 AND occurred_at >= $2 AND occurred_at < $3
-    AND ($4::text IS NULL OR name=$4) GROUP BY name,day ORDER BY day,name`,
-    [application, input.from, input.to, input.name ?? null],
-  );
+  const event = analyticsEvent;
+  const day = sql<Date>`date_trunc('day', ${event.occurredAt} at time zone 'UTC')`;
+  const rows = await database.select({
+    name: event.name, day, events: count(),
+    users: sql<number>`count(distinct coalesce(${event.userId}::text, ${event.anonymousId}))::int`,
+  }).from(event).where(and(
+    eq(event.application, application), gte(event.occurredAt, input.from), lt(event.occurredAt, input.to),
+    input.name == null ? undefined : eq(event.name, input.name),
+  )).groupBy(event.name, day).orderBy(day, event.name);
   return { data: rows, from: input.from, to: input.to, timezone: "UTC" };
 }
